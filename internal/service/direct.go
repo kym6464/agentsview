@@ -1475,7 +1475,7 @@ func (b *directBackend) enrichContentContext(
 					continue
 				}
 				if !reveal {
-					msg = RedactMessageSecrets(msg)
+					msg = db.RedactMessageSecrets(msg)
 				}
 				switch {
 				case msg.Ordinal < anchor:
@@ -1491,41 +1491,6 @@ func (b *directBackend) enrichContentContext(
 		return false, err
 	}
 	return !slices.Contains(stale, true), nil
-}
-
-// RedactMessageSecrets returns a copy of m with every secret-shaped span
-// masked in its user-visible text fields: message content, thinking text,
-// and each tool call's input/output payloads (InputJSON, ResultContent, and
-// every ResultEvent's Content). It mirrors the masking the search-snippet
-// path already applies via secrets.RedactWindow, but a context message has
-// no known match offset to window around, so the whole-string secrets.Redact
-// scan is used instead. Tool payloads go through secrets.RedactJSON, which
-// scans decoded strings so JSON escapes cannot hide a secret. Session HTML
-// and Markdown exports use it too. m.ToolResults is not touched: it is a transient
-// parse-time field (json:"-") that GetMessagesWindow never populates, so it
-// never reaches a transport response.
-func RedactMessageSecrets(m db.Message) db.Message {
-	m.Content = secrets.Redact(m.Content)
-	m.ThinkingText = secrets.Redact(m.ThinkingText)
-	if len(m.ToolCalls) == 0 {
-		return m
-	}
-	toolCalls := make([]db.ToolCall, len(m.ToolCalls))
-	for i, tc := range m.ToolCalls {
-		tc.InputJSON = secrets.RedactJSON(tc.InputJSON)
-		tc.ResultContent = secrets.RedactJSON(tc.ResultContent)
-		if len(tc.ResultEvents) > 0 {
-			events := make([]db.ToolResultEvent, len(tc.ResultEvents))
-			for j, ev := range tc.ResultEvents {
-				ev.Content = secrets.RedactJSON(ev.Content)
-				events[j] = ev
-			}
-			tc.ResultEvents = events
-		}
-		toolCalls[i] = tc
-	}
-	m.ToolCalls = toolCalls
-	return m
 }
 
 func (b *directBackend) ListRecallEntries(

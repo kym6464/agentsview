@@ -133,6 +133,10 @@ The latest release is
 
 **Improvements**
 
+- `agentsview push` now masks secret-shaped text, such as API keys and tokens,
+  before a session leaves the archive, as session exports already do. Pass
+  `--reveal` to send stored text unchanged. See
+  [Push one archived session](/docs/remote-access/#push-one-archived-session).
 - Turn off scheduled full embedding rebuilds with `backstop_interval = "off"` in
   `[vector.embed]`, or scheduled full Recall scans in `[recall.extract]`.
   Before, only a negative duration such as `"-1h"` turned them off, and `"0s"`
