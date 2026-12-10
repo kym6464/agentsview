@@ -1409,7 +1409,7 @@ func exportMessages(msgs []db.Message, reveal bool) []db.Message {
 	}
 	masked := make([]db.Message, len(msgs))
 	for i, m := range msgs {
-		masked[i] = service.RedactMessageSecrets(m)
+		masked[i] = db.RedactMessageSecrets(m)
 	}
 	return masked
 }

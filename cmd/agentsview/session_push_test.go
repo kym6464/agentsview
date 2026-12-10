@@ -122,7 +122,7 @@ func TestPushSessionTransportFailuresAreSanitized(t *testing.T) {
 		{"bad request", http.StatusBadRequest, "", "receiver rejected the session"},
 		{"unauthorized", http.StatusUnauthorized, "", "receiver rejected the bearer token"},
 		{"forbidden", http.StatusForbidden, "", "receiver is unavailable"},
-		{"conflict", http.StatusConflict, "", "session may be in Trash or conflict"},
+		{"conflict", http.StatusConflict, "", "session is in Trash on the receiver, or another archive pushed or owns this ID"},
 		{"too large", http.StatusRequestEntityTooLarge, "", "session exceeds receiver size limit"},
 		{"unsupported", http.StatusNotImplemented, "", "receiver does not support session pushes"},
 		{"busy", http.StatusServiceUnavailable, "", "receiver is temporarily unavailable; try again later"},

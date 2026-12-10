@@ -8,7 +8,8 @@ import (
 	"fmt"
 )
 
-// SessionPushReceipt pins the first snapshot accepted for an exact session ID.
+// SessionPushReceipt pins the snapshot accepted for an exact session ID and the
+// sender archive that owns it.
 type SessionPushReceipt struct {
 	SessionID               string
 	SourceOrigin            string
@@ -25,66 +26,72 @@ var ErrSessionPushNeedsUpgrade = errors.New("session push requires archive rebui
 
 const SessionPushDataVersion = 208
 
-// ApplySessionPush atomically publishes a first snapshot and its receipt.
-// Matching receipts are no-ops only while their session still exists outside
-// Trash. Receipts outlive permanent deletion to prevent later resurrection.
+// SessionPushOutcome reports what a push did to the receiver's archive.
+type SessionPushOutcome int
+
+const (
+	// SessionPushUnchanged means the receiver already holds this snapshot or a
+	// newer one from the same sender.
+	SessionPushUnchanged SessionPushOutcome = iota
+	SessionPushCreated
+	// SessionPushUpdated means the sender that owns the receipt replaced its
+	// stored snapshot.
+	SessionPushUpdated
+)
+
+// ApplySessionPush atomically publishes a snapshot and its receipt. The sender
+// archive that owns a receipt may replace its snapshot, including after the
+// session was permanently deleted; a snapshot that ended earlier than the
+// stored one is ignored. Other senders, and pushes while the session is in
+// Trash, conflict.
 func (db *DB) ApplySessionPush(
 	ctx context.Context, receipt SessionPushReceipt, write SessionBatchWrite,
-) (bool, error) {
+) (SessionPushOutcome, error) {
 	if err := db.requireWritable(); err != nil {
-		return false, err
+		return SessionPushUnchanged, err
 	}
 	if receipt.SessionID == "" || receipt.SourceOrigin == "" || receipt.PayloadHash == "" {
-		return false, errors.New("session push receipt fields are required")
+		return SessionPushUnchanged, errors.New("session push receipt fields are required")
 	}
 	if receipt.SessionID != write.Session.ID {
-		return false, errors.New("session push receipt does not match session id")
+		return SessionPushUnchanged, errors.New("session push receipt does not match session id")
 	}
 	write.Session.Machine = receipt.SourceOrigin
 	write, err := sanitizeSessionBatchWriteContext(ctx, write)
 	if err != nil {
-		return false, err
+		return SessionPushUnchanged, err
 	}
 
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("beginning session push: %w", err)
+		return SessionPushUnchanged, fmt.Errorf("beginning session push: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	version, archiveOnly, err := readUserVersion(ctx, tx)
 	if err != nil {
-		return false, err
+		return SessionPushUnchanged, err
 	}
 	if !archiveOnly {
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM archive_metadata WHERE key = 'archive_only' AND value = '1')`).Scan(&archiveOnly); err != nil {
-			return false, fmt.Errorf("reading archive mode: %w", err)
+			return SessionPushUnchanged, fmt.Errorf("reading archive mode: %w", err)
 		}
 	}
 	if archiveOnly {
-		return false, ErrArchiveOnly
+		return SessionPushUnchanged, ErrArchiveOnly
 	}
 	if version < SessionPushDataVersion {
-		return false, ErrSessionPushNeedsUpgrade
+		return SessionPushUnchanged, ErrSessionPushNeedsUpgrade
 	}
-	// Retention includes inherited exclusions/trash for absent archive rows.
-	// Resolve it in this transaction before any image policy can publish files.
-	if err := validateRecallImportPlaceholderSessionStateWithQueryer(ctx, tx, receipt.SessionID); err != nil {
-		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
-			return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
-		}
-		return false, err
-	}
-
 	var origin, hash string
 	err = tx.QueryRowContext(ctx, `
 		SELECT source_origin, payload_hash FROM session_push_receipts
 		WHERE session_id = ?`, receipt.SessionID).Scan(&origin, &hash)
 	hasReceipt := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("checking session push receipt: %w", err)
+		return SessionPushUnchanged, fmt.Errorf("checking session push receipt: %w", err)
 	}
 	var deletedAt sql.NullString
 	var machine, agent string
@@ -92,22 +99,57 @@ func (db *DB) ApplySessionPush(
 		receipt.SessionID).Scan(&deletedAt, &machine, &agent)
 	hasSession := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, fmt.Errorf("checking pushed session: %w", err)
+		return SessionPushUnchanged, fmt.Errorf("checking pushed session: %w", err)
+	}
+	if hasReceipt && origin != receipt.SourceOrigin {
+		return SessionPushUnchanged, ErrSessionPushConflict
+	}
+	if hasSession && (!hasReceipt || machine != receipt.SourceOrigin || agent != write.Session.Agent) {
+		return SessionPushUnchanged, ErrSessionPushConflict
+	}
+	if hasReceipt && hasSession && !deletedAt.Valid {
+		if hash == receipt.PayloadHash {
+			return SessionPushUnchanged, nil
+		}
+		var storedEnd sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT ended_at FROM sessions WHERE id = ?`, receipt.SessionID).Scan(&storedEnd); err != nil {
+			return SessionPushUnchanged, fmt.Errorf("reading pushed session end: %w", err)
+		}
+		// A delayed retry of an earlier snapshot must not roll the session back.
+		if storedEnd.Valid && write.Session.EndedAt != nil && *write.Session.EndedAt < storedEnd.String {
+			return SessionPushUnchanged, nil
+		}
+	}
+	outcome := SessionPushCreated
+	if hasSession {
+		outcome = SessionPushUpdated
 	}
 	if hasReceipt {
-		if origin != receipt.SourceOrigin || hash != receipt.PayloadHash ||
-			!hasSession || deletedAt.Valid || machine != receipt.SourceOrigin || agent != write.Session.Agent {
-			return false, ErrSessionPushConflict
+		// The owner may re-share after a permanent delete, such as a retention
+		// prune. Trash stays a conflict below: restore the session first.
+		if !hasSession {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM excluded_sessions WHERE id = ?`, receipt.SessionID); err != nil {
+				return SessionPushUnchanged, fmt.Errorf("releasing deleted pushed session: %w", err)
+			}
 		}
-		return false, nil
+		// Ordinary ingestion refuses reserved IDs; the new receipt is written
+		// after the transcript, as for a first push.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_push_receipts WHERE session_id = ?`, receipt.SessionID); err != nil {
+			return SessionPushUnchanged, fmt.Errorf("replacing session push receipt: %w", err)
+		}
 	}
-	if hasSession {
-		return false, ErrSessionPushConflict
+	// Retention includes inherited exclusions/trash for absent archive rows.
+	// Resolve it in this transaction before any image policy can publish files.
+	if err := validateRecallImportPlaceholderSessionStateWithQueryer(ctx, tx, receipt.SessionID); err != nil {
+		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
+			return SessionPushUnchanged, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
+		}
+		return SessionPushUnchanged, err
 	}
 	var existingParent bool
 	if receipt.ExternalParentSessionID != nil {
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_external_parents WHERE session_id = ?)`, receipt.SessionID).Scan(&existingParent); err != nil {
-			return false, err
+			return SessionPushUnchanged, err
 		}
 		if !existingParent {
 			queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
@@ -115,9 +157,9 @@ func (db *DB) ApplySessionPush(
 			}
 			if err := rejectExternalParentCycle(ctx, queryRow, receipt.SessionID, *receipt.ExternalParentSessionID); err != nil {
 				if errors.Is(err, ErrSessionExternalParentInvalid) {
-					return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
+					return SessionPushUnchanged, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 				}
-				return false, err
+				return SessionPushUnchanged, err
 			}
 		}
 	}
@@ -129,34 +171,34 @@ func (db *DB) ApplySessionPush(
 	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, &pending,
 		db.usageOnlyStorage(), nil); err != nil {
 		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
-			return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
+			return SessionPushUnchanged, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 		}
-		return false, err
+		return SessionPushUnchanged, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO session_push_receipts (session_id, source_origin, payload_hash)
 		VALUES (?, ?, ?)`, receipt.SessionID, receipt.SourceOrigin, receipt.PayloadHash); err != nil {
-		return false, fmt.Errorf("recording session push receipt: %w", err)
+		return SessionPushUnchanged, fmt.Errorf("recording session push receipt: %w", err)
 	}
 	if receipt.ExternalParentSessionID != nil && !existingParent {
 		if _, err := setSessionExternalParentTx(ctx, tx, receipt.SessionID, *receipt.ExternalParentSessionID); err != nil {
 			if errors.Is(err, ErrSessionExternalParentInvalid) {
-				return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
+				return SessionPushUnchanged, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 			}
-			return false, err
+			return SessionPushUnchanged, err
 		}
 	} else if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
 		func(ctx context.Context, query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
 		}, []string{receipt.SessionID}); err != nil {
-		return false, err
+		return SessionPushUnchanged, err
 	}
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("committing session push: %w", err)
+		return SessionPushUnchanged, fmt.Errorf("committing session push: %w", err)
 	}
 	db.notifyUsageSessions([]string{receipt.SessionID})
 	pending.flush()
-	return true, nil
+	return outcome, nil
 }
 
 // SessionPushReservations returns the candidate IDs held by durable receipts.
