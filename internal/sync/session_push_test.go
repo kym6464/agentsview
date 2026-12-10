@@ -105,7 +105,7 @@ func TestSessionPushRebuildMixedReservedAndFilteredFiles(t *testing.T) {
 			write := db.SessionBatchWrite{Session: db.Session{ID: id, Agent: "claude", Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: id, Role: "user", Content: "snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
 			created, err := d.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			assert.False(t, created)
+			assert.Equal(t, db.SessionPushUnchanged, created)
 		}
 	}
 }

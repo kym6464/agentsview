@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 	receipt, write := sessionPushFixture("snapshot")
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.ErrorIs(t, err, ErrArchiveOnly)
-	assert.False(t, created)
+	assert.Equal(t, SessionPushUnchanged, created)
 	stored, err := d.GetSession(ctx, "snapshot")
 	require.NoError(t, err)
 	assert.Nil(t, stored)
@@ -53,7 +54,7 @@ func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 	require.NoError(t, err)
 	created, err := d.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
-	assert.True(t, created)
+	assert.Equal(t, SessionPushCreated, created)
 }
 
 func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing.T) {
@@ -69,7 +70,7 @@ func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing
 			write.Signals = SessionSignalUpdate{ToolFailureSignalCount: 1, ToolRetryCount: 1, QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}
 			created, err := d.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			require.True(t, created)
+			require.Equal(t, SessionPushCreated, created)
 			stored, err := d.GetSessionFull(t.Context(), "snapshot")
 			require.NoError(t, err)
 			require.NotNil(t, stored)
@@ -124,7 +125,7 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 	assert.Zero(t, usage.Totals.InputTokens)
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
-	require.True(t, created)
+	require.Equal(t, SessionPushCreated, created)
 	usage, err = d.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 10, usage.Totals.InputTokens)
@@ -147,7 +148,7 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 	d.SetToolResultImages(config.ToolResultImagesOffload)
 	created, err = d.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
-	assert.False(t, created)
+	assert.Equal(t, SessionPushUnchanged, created)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries)
@@ -167,7 +168,7 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 }
 
 func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
-	for _, kind := range []string{"hash", "origin", "unowned", "trash", "excluded", "inherited-trash", "machine-adopted"} {
+	for _, kind := range []string{"origin", "unowned", "trash", "excluded", "inherited-trash", "machine-adopted"} {
 		t.Run(kind, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
@@ -189,19 +190,18 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 			default:
 				created, err := d.ApplySessionPush(ctx, receipt, write)
 				require.NoError(t, err)
-				require.True(t, created)
+				require.Equal(t, SessionPushCreated, created)
 			}
 			switch kind {
 			case "machine-adopted":
 				_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET machine='different-owner' WHERE id=?`, id)
 				require.NoError(t, err)
-			case "hash":
-				receipt.PayloadHash = strings.Repeat("b", 64)
-				write.Messages[0].Content = "changed snapshot"
 			case "origin":
 				receipt.SourceOrigin = "archive-b"
 			case "trash":
 				require.NoError(t, d.SoftDeleteSession(ctx, id))
+				receipt.PayloadHash = strings.Repeat("b", 64)
+				write.Messages[0].Content = "changed snapshot"
 			case "excluded":
 				require.NoError(t, d.DeleteSession(ctx, id))
 			}
@@ -212,7 +212,7 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 			d.SetToolResultImages(config.ToolResultImagesOffload)
 			created, err := d.ApplySessionPush(ctx, receipt, write)
 			require.ErrorIs(t, err, ErrSessionPushConflict)
-			assert.False(t, created)
+			assert.Equal(t, SessionPushUnchanged, created)
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			assert.Empty(t, entries, "a rejected or unchanged push must not publish image objects")
@@ -236,6 +236,63 @@ func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
 	}
 }
 
+func TestSessionPushSameOriginReplaces(t *testing.T) {
+	first, second := "2026-08-10T10:00:00Z", "2026-08-10T11:00:00Z"
+	tests := []struct {
+		name      string
+		before    func(t *testing.T, d *DB)
+		ended     string
+		want      SessionPushOutcome
+		wantText  string
+		wantStars bool
+	}{
+		{name: "changed transcript", ended: second, want: SessionPushUpdated, wantText: "changed snapshot", wantStars: true},
+		{name: "earlier snapshot", ended: "2026-08-10T09:00:00Z", want: SessionPushUnchanged, wantText: "first snapshot", wantStars: true},
+		{name: "after permanent delete", before: func(t *testing.T, d *DB) {
+			require.NoError(t, d.DeleteSession(t.Context(), "snapshot"))
+		}, ended: second, want: SessionPushCreated, wantText: "changed snapshot"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			receipt, write := sessionPushFixture("snapshot")
+			write.Session.EndedAt = &first
+			created, err := d.ApplySessionPush(ctx, receipt, write)
+			require.NoError(t, err)
+			require.Equal(t, SessionPushCreated, created)
+			_, err = d.StarSession(ctx, "snapshot")
+			require.NoError(t, err)
+			if tc.before != nil {
+				tc.before(t, d)
+			}
+			receipt.PayloadHash = strings.Repeat("b", 64)
+			write.Session.EndedAt = &tc.ended
+			write.Messages[0].Content = "changed snapshot"
+			outcome, err := d.ApplySessionPush(ctx, receipt, write)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, outcome)
+			messages, err := d.GetAllMessages(ctx, "snapshot")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, tc.wantText, messages[0].Content)
+			var hash string
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT payload_hash FROM session_push_receipts WHERE session_id=?`, "snapshot").Scan(&hash))
+			if tc.want == SessionPushUnchanged {
+				assert.Equal(t, strings.Repeat("a", 64), hash)
+			} else {
+				assert.Equal(t, receipt.PayloadHash, hash)
+			}
+			stars, err := d.ListStarredSessionIDs(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStars, slices.Contains(stars, "snapshot"), "replacing a transcript keeps the receiver's curation")
+			// Ordinary ingestion still cannot write over the pushed snapshot.
+			_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
+			require.ErrorIs(t, err, ErrSessionPushConflict)
+		})
+	}
+}
+
 func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 	for _, tc := range []struct {
 		name, table, message string
@@ -255,7 +312,7 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 			require.NoError(t, err)
 			created, err := d.ApplySessionPush(t.Context(), receipt, write)
 			require.ErrorContains(t, err, tc.message)
-			assert.False(t, created)
+			assert.Equal(t, SessionPushUnchanged, created)
 			for _, table := range []string{"sessions", "messages", "usage_events", "session_external_parents", "session_push_receipts", "artifact_export_queue"} {
 				var count int
 				require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&count))
@@ -265,7 +322,7 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 			require.NoError(t, err)
 			created, err = d.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			assert.True(t, created, "rollback must not reserve the receipt")
+			assert.Equal(t, SessionPushCreated, created, "rollback must not reserve the receipt")
 		})
 	}
 }
@@ -294,7 +351,7 @@ func TestSessionPushParentWithExistingLinks(t *testing.T) {
 			}
 			created, err := d.ApplySessionPush(ctx, receipt, write)
 			require.NoError(t, err)
-			require.True(t, created)
+			require.Equal(t, SessionPushCreated, created)
 			link, err := d.GetSessionExternalParent(ctx, "snapshot")
 			require.NoError(t, err)
 			assert.Equal(t, "launcher", link.ParentSessionID)
@@ -320,7 +377,7 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 	receipt.ExternalParentSessionID = new("parent")
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.ErrorIs(t, err, ErrSessionPushConflict)
-	assert.False(t, created)
+	assert.Equal(t, SessionPushUnchanged, created)
 	session, err := d.GetSession(ctx, "snapshot")
 	require.NoError(t, err)
 	assert.Nil(t, session)
@@ -342,7 +399,7 @@ func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
 		}
 		created, err := source.ApplySessionPush(ctx, receipt, write)
 		require.NoError(t, err)
-		require.True(t, created)
+		require.Equal(t, SessionPushCreated, created)
 		require.NoError(t, source.RenameSession(ctx, id, Ptr("local title")))
 		_, err = source.StarSession(ctx, id)
 		require.NoError(t, err)

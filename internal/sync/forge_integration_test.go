@@ -213,7 +213,7 @@ func TestForgeRebuildPreservesPushedSession(t *testing.T) {
 			write := db.SessionBatchWrite{Session: db.Session{ID: receipt.SessionID, Agent: "forge", Machine: "source", MessageCount: 1, UserMessageCount: 1}, Messages: []db.Message{{SessionID: receipt.SessionID, Ordinal: 0, Role: "user", Content: "accepted snapshot"}}, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}
 			created, err := env.db.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			require.True(t, created)
+			require.Equal(t, db.SessionPushCreated, created)
 			stats := env.engine.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "%v", stats.Warnings)
 			require.Zero(t, stats.Failed)
@@ -224,7 +224,7 @@ func TestForgeRebuildPreservesPushedSession(t *testing.T) {
 			assert.Equal(t, "accepted snapshot", messages[0].Content)
 			created, err = env.db.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			assert.False(t, created)
+			assert.Equal(t, db.SessionPushUnchanged, created)
 			if scenario == "with unreserved" {
 				other, err := env.db.GetSession(t.Context(), "forge:other")
 				require.NoError(t, err)
