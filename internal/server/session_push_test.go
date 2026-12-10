@@ -223,7 +223,9 @@ func TestSessionPushReceiverReportsErrors(t *testing.T) {
 	require.NoError(t, err)
 	changed, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusConflict, send(changed).Code)
+	updated := send(changed)
+	require.Equal(t, http.StatusOK, updated.Code, updated.Body.String())
+	assert.JSONEq(t, `{"session_id":"source","agent":"claude","status":"updated"}`, updated.Body.String())
 
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {

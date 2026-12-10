@@ -791,7 +791,7 @@ func TestExportSkipsPushedSessionWithLocalMachine(t *testing.T) {
 	require.NoError(t, database.SetSyncState(ctx, "artifact_local_machine_name", origin))
 	created, err := database.ApplySessionPush(ctx, db.SessionPushReceipt{SessionID: "pushed", SourceOrigin: origin, PayloadHash: strings.Repeat("a", 64)}, db.SessionBatchWrite{Session: db.Session{ID: "pushed", Agent: "claude", Machine: origin}, ReplaceMessages: true})
 	require.NoError(t, err)
-	require.True(t, created)
+	require.Equal(t, db.SessionPushCreated, created)
 	claims, err := database.PendingArtifactExports(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, claims, 1)

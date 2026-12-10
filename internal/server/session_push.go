@@ -128,11 +128,11 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid normalized session payload", http.StatusBadRequest)
 		return
 	}
-	var created bool
+	var outcome db.SessionPushOutcome
 	err = s.tryArchiveWrite(r.Context(), func() error {
 		var applyErr error
-		created, applyErr = local.ApplySessionPush(r.Context(), receipt, write)
-		if applyErr == nil && created {
+		outcome, applyErr = local.ApplySessionPush(r.Context(), receipt, write)
+		if applyErr == nil && outcome != db.SessionPushUnchanged {
 			s.notifySessionMutation()
 			if s.broadcaster != nil {
 				s.broadcaster.Emit("sessions")
@@ -159,8 +159,11 @@ func (s *Server) handleSessionPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := "unchanged"
-	if created {
+	switch outcome {
+	case db.SessionPushCreated:
 		status = "created"
+	case db.SessionPushUpdated:
+		status = "updated"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.MarshalWrite(w, sessionPushResponse{SessionID: write.Session.ID, Agent: write.Session.Agent, Status: status})

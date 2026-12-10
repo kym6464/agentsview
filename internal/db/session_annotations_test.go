@@ -983,7 +983,7 @@ func TestSessionExternalParentIgnoresPassiveSessionPushReferences(t *testing.T) 
 	}}
 	created, err := d.ApplySessionPush(ctx, receipt, write)
 	require.NoError(t, err)
-	assert.True(t, created)
+	assert.Equal(t, SessionPushCreated, created)
 
 	assertApplied := func() {
 		link, err := d.GetSessionExternalParent(ctx, workerID)
