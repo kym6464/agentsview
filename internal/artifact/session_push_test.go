@@ -41,7 +41,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		}})
 		require.NoError(t, err)
 	}
-	data, _, err := EncodeSessionPush(t.Context(), d, "codex:chosen", "codex")
+	data, _, err := EncodeSessionPush(t.Context(), d, "codex:chosen", "codex", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(data)
 	require.NoError(t, err)
@@ -54,9 +54,9 @@ func TestSessionPushExactSelection(t *testing.T) {
 	require.NotNil(t, write.Session.ParentSessionID)
 	assert.Equal(t, "codex:parent", *write.Session.ParentSessionID)
 	assert.Nil(t, write.Session.FilePath)
-	_, _, err = EncodeSessionPush(t.Context(), d, "missing", "codex")
+	_, _, err = EncodeSessionPush(t.Context(), d, "missing", "codex", true)
 	require.ErrorContains(t, err, "not in the local archive")
-	_, _, err = EncodeSessionPush(t.Context(), d, "codex:chosen", "claude")
+	_, _, err = EncodeSessionPush(t.Context(), d, "codex:chosen", "claude", true)
 	require.ErrorContains(t, err, "does not match --agent")
 
 	remoteID, parentID := "host~codex:chosen", "host~codex:parent"
@@ -65,7 +65,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		Messages: []db.Message{{SessionID: remoteID, Ordinal: 0, Role: "user", Content: "remote transcript"}}, ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
-	data, _, err = EncodeSessionPush(t.Context(), d, remoteID, "codex")
+	data, _, err = EncodeSessionPush(t.Context(), d, remoteID, "codex", true)
 	require.NoError(t, err)
 	receipt, write, err = DecodeSessionPush(data)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		_, err := source.SetSessionExternalParent(t.Context(), "child", "parent")
 		require.NoError(t, err)
 		push := func(id string) bool {
-			packet, _, err := EncodeSessionPush(t.Context(), source, id, "")
+			packet, _, err := EncodeSessionPush(t.Context(), source, id, "", true)
 			require.NoError(t, err)
 			receipt, write, err := DecodeSessionPush(packet)
 			require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		link, err := source.SetSessionExternalParent(t.Context(), "child", "launcher-parent")
 		require.NoError(t, err)
 		assert.False(t, link.Applied)
-		packet, _, err := EncodeSessionPush(t.Context(), source, "child", "")
+		packet, _, err := EncodeSessionPush(t.Context(), source, "child", "", true)
 		require.NoError(t, err)
 		receipt, write, err := DecodeSessionPush(packet)
 		require.NoError(t, err)
@@ -160,7 +160,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, link.Applied)
 		push := func(id string) bool {
-			packet, _, err := EncodeSessionPush(t.Context(), source, id, "")
+			packet, _, err := EncodeSessionPush(t.Context(), source, id, "", true)
 			require.NoError(t, err)
 			receipt, write, err := DecodeSessionPush(packet)
 			require.NoError(t, err)
@@ -197,11 +197,11 @@ func TestSessionPushReceiptTracksTranscriptContent(t *testing.T) {
 			t.Helper()
 			d := testDB(t)
 			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "sample", Agent: "claude", Machine: "source"}))
-			first, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+			first, _, err := EncodeSessionPush(t.Context(), d, "sample", "", true)
 			require.NoError(t, err)
 			name := "renamed"
 			require.NoError(t, d.RenameSession(t.Context(), "sample", &name))
-			second, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+			second, _, err := EncodeSessionPush(t.Context(), d, "sample", "", true)
 			require.NoError(t, err)
 			receipt1, _, err := DecodeSessionPush(first)
 			require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestSessionPushIdentityV1(t *testing.T) {
 	session := db.Session{ID: "images", Agent: "claude", Machine: "source", MessageCount: 1}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{dbMessage}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	inline, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	inline, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	inlineReceipt, _, err := DecodeSessionPush(inline)
 	require.NoError(t, err)
@@ -383,7 +383,7 @@ func TestSessionPushIdentityV1(t *testing.T) {
 		return assets.Put(dir, mediaType, body)
 	})
 	require.NoError(t, err)
-	migrated, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	migrated, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	migratedReceipt, _, err := DecodeSessionPush(migrated)
 	require.NoError(t, err)
@@ -400,7 +400,7 @@ func TestSessionPushIdentityV1(t *testing.T) {
 			}
 			_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{changed}, ReplaceMessages: true}})
 			require.NoError(t, err)
-			packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+			packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 			require.NoError(t, err)
 			changedReceipt, _, err := DecodeSessionPush(packet)
 			require.NoError(t, err)
@@ -484,19 +484,19 @@ func TestSessionPushCanceledContext(t *testing.T) {
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: "sample", Agent: "claude", Machine: "source",
 	}))
-	_, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	_, _, err := EncodeSessionPush(t.Context(), d, "sample", "", true)
 	require.NoError(t, err, "the selected session must be encodable before cancellation")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err = EncodeSessionPush(ctx, d, "sample", "")
+	_, _, err = EncodeSessionPush(ctx, d, "sample", "", true)
 	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestSessionPushRejectMalformed(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "sample", Agent: "claude", Machine: "source"}))
-	data, _, err := EncodeSessionPush(t.Context(), d, "sample", "")
+	data, _, err := EncodeSessionPush(t.Context(), d, "sample", "", true)
 	require.NoError(t, err)
 	t.Run("future envelope with new field", func(t *testing.T) {
 		var value map[string]any
@@ -702,7 +702,7 @@ func TestSessionPushKeepsAssistantVisibleText(t *testing.T) {
 		{SessionID: session.ID, Ordinal: 1, Role: "assistant", Content: reply, DialogueText: &reply},
 	}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -725,7 +725,7 @@ func TestSessionPushKeepsRecordedSessionTotal(t *testing.T) {
 	}}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{{SessionID: session.ID, Role: "user", Content: "fixture"}}, ReplaceMessages: true, SessionTotal: total, ReplaceSessionTotal: true}})
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -810,7 +810,7 @@ func TestSessionPushEmbedsPromptImages(t *testing.T) {
 	}
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: messages, ReplaceMessages: true}})
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -843,7 +843,7 @@ func TestSessionPushRetainedImages(t *testing.T) {
 	require.NoError(t, err)
 	before, err := source.GetAllMessages(t.Context(), session.ID)
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -887,7 +887,7 @@ func TestSessionPushKeepsCodexCloudAccount(t *testing.T) {
 	session := db.Session{ID: "codex-cloud:task", Agent: "codex-cloud", Machine: "source", FilePath: &path, MessageCount: 1, UserMessageCount: 1}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{{SessionID: session.ID, Role: "user", Content: "fixture"}}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err)
@@ -902,7 +902,7 @@ func TestSessionPushKeepsCodexCloudAccount(t *testing.T) {
 
 	// Forwarding from the receiver must carry the stored account, since the
 	// received session has no source path either.
-	forwarded, _, err := EncodeSessionPush(t.Context(), receiver, session.ID, "")
+	forwarded, _, err := EncodeSessionPush(t.Context(), receiver, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err = DecodeSessionPush(forwarded)
 	require.NoError(t, err)
@@ -938,7 +938,7 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 		},
 	}}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receipt, write, err := DecodeSessionPush(packet)
 	require.NoError(t, err, "artifact export keeps stored call indexes, which may skip positions")
@@ -1003,7 +1003,7 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 	assert.Equal(t, "second succeeded", window.Messages[0].ToolCalls[1].ResultContent)
 
 	// Forwarding the pushed session must preserve skipped call indexes and result events.
-	forwarded, _, err := EncodeSessionPush(t.Context(), receiver, session.ID, "")
+	forwarded, _, err := EncodeSessionPush(t.Context(), receiver, session.ID, "", true)
 	require.NoError(t, err)
 	_, forwardWrite, err := DecodeSessionPush(forwarded)
 	require.NoError(t, err)
@@ -1043,7 +1043,7 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 		},
 	}}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	shiftedPacket, _, err := EncodeSessionPush(t.Context(), source, session.ID, "")
+	shiftedPacket, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	shiftedReceipt, shiftedWrite, err := DecodeSessionPush(shiftedPacket)
 	require.NoError(t, err)
@@ -1103,4 +1103,64 @@ func TestValidateSegmentToolCallIndexes(t *testing.T) {
 		{ToolName: "Read", CallIndex: 0},
 		{ToolName: "Edit", CallIndex: 0},
 	}, false))
+}
+
+func TestSessionPushMasksSecretsUnlessRevealed(t *testing.T) {
+	key := "AKIA" + "7QHWN2DKR4FYPLJM"
+	// The dialogue is a slice of the content, so the sender encodes it as
+	// ranges; masking must keep those ranges pointing at masked text.
+	question := strings.Repeat("please rotate the deploy key ", 3) + key
+	content := question + "\n[thinking: reasoning kept out of dialogue]\n"
+	input := `{"command":"aws configure set aws_access_key_id ` + key + `"}`
+	session := db.Session{ID: "masked", Agent: "claude", Machine: "source", MessageCount: 2, UserMessageCount: 1, FirstMessage: &question}
+	tests := []struct {
+		name   string
+		reveal bool
+	}{
+		{name: "masked by default"},
+		{name: "revealed", reveal: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			source := testDB(t)
+			_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{
+				{SessionID: session.ID, Ordinal: 0, Role: "user", Content: content, DialogueText: &question},
+				{SessionID: session.ID, Ordinal: 1, Role: "assistant", Content: "running it", ThinkingText: "the key is " + key, HasThinking: true, HasToolUse: true, ToolCalls: []db.ToolCall{
+					{SessionID: session.ID, ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: input, ResultContent: "stored " + key},
+				}},
+			}, ReplaceMessages: true}})
+			require.NoError(t, err)
+			require.NoError(t, source.RenameSession(t.Context(), session.ID, &question))
+			packet, _, err := EncodeSessionPush(t.Context(), source, session.ID, "", tc.reveal)
+			require.NoError(t, err)
+			receipt, write, err := DecodeSessionPush(packet)
+			require.NoError(t, err)
+			receiver := testDB(t)
+			_, err = receiver.ApplySessionPush(t.Context(), receipt, write)
+			require.NoError(t, err)
+			got, err := receiver.GetAllMessages(t.Context(), session.ID)
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			require.NotNil(t, got[0].DialogueText)
+			require.Len(t, got[1].ToolCalls, 1)
+			stored, err := receiver.GetSession(t.Context(), session.ID)
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			require.NotNil(t, stored.FirstMessage)
+			fields := []string{got[0].Content, *got[0].DialogueText, got[1].ThinkingText, got[1].ToolCalls[0].InputJSON, got[1].ToolCalls[0].ResultContent, *stored.FirstMessage}
+			if tc.reveal {
+				for _, field := range fields {
+					assert.Contains(t, field, key)
+				}
+				return
+			}
+			// The receiver keeps its own curated name, so check the sent manifest.
+			assert.NotContains(t, string(packet), key)
+			for _, field := range fields {
+				assert.NotContains(t, field, key)
+			}
+			assert.True(t, strings.HasPrefix(*got[0].DialogueText, strings.Repeat("please rotate the deploy key ", 3)), "masked dialogue keeps its visible text")
+			assert.Contains(t, got[0].Content, *got[0].DialogueText, "masked dialogue stays a slice of masked content")
+		})
+	}
 }

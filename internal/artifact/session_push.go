@@ -141,7 +141,8 @@ func (s *sessionPushCapture) Create(_ context.Context, ref Ref, identity Identit
 
 // EncodeSessionPush reads exactly id from one SQLite snapshot. It never syncs
 // sources, resolves partial IDs, or traverses parent/subagent references.
-func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent string) ([]byte, string, error) {
+// Secret-shaped spans are masked, as in session exports, unless reveal is set.
+func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent string, reveal bool) ([]byte, string, error) {
 	if id == "" {
 		return nil, "", errors.New("push requires an exact archive session ID")
 	}
@@ -166,6 +167,14 @@ func EncodeSessionPush(ctx context.Context, database *db.DB, id, expectedAgent s
 		return nil, "", errors.New("source archive identity is unavailable")
 	}
 	origin := "push-" + hashHex([]byte(archiveID))[:32]
+	if !reveal {
+		// Mask before encoding so dialogue ranges index the masked content.
+		masked := db.RedactSessionSecrets(*session)
+		session = &masked
+		for i := range data.Messages {
+			data.Messages[i] = db.RedactMessageSecrets(data.Messages[i])
+		}
+	}
 	data.Messages, err = db.ProjectSessionPushImages(ctx, data.Messages, database.AssetsDir(), MaxSessionPushBytes)
 	if err != nil {
 		return nil, "", err

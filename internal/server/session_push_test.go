@@ -48,7 +48,7 @@ func TestSessionPushReceiverInsertAndRetry(t *testing.T) {
 	s.cfg.AcceptSessionPush, s.cfg.RequireAuth, s.cfg.AuthToken = true, true, "secret"
 	d := s.db.(*db.DB)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "source", Agent: "claude", Machine: "source"}))
-	payload, _, err := artifact.EncodeSessionPush(t.Context(), d, "source", "")
+	payload, _, err := artifact.EncodeSessionPush(t.Context(), d, "source", "", true)
 	require.NoError(t, err)
 	// Move this selected synthetic session to a distinct receiving archive.
 	receiver := testServer(t, 30*time.Second)
@@ -95,7 +95,7 @@ func TestSessionPushFiltersBlockedResults(t *testing.T) {
 	original, err := source.GetSessionFull(t.Context(), session.ID)
 	require.NoError(t, err)
 	require.Equal(t, 1, original.ToolFailureSignalCount)
-	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	payload, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receiver := testServer(t, 30*time.Second)
 	cfg := receiver.cfg
@@ -172,7 +172,7 @@ func TestArtifactImportObservationUsesRetainedResults(t *testing.T) {
 func TestSessionPushCannotClaimReceiverOrigin(t *testing.T) {
 	source := testServer(t, 30*time.Second).db.(*db.DB)
 	require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "selected", Agent: "claude", Machine: "source"}))
-	packet, _, err := artifact.EncodeSessionPush(t.Context(), source, "selected", "")
+	packet, _, err := artifact.EncodeSessionPush(t.Context(), source, "selected", "", true)
 	require.NoError(t, err)
 	var envelope artifact.SessionPushEnvelope
 	require.NoError(t, json.Unmarshal(packet, &envelope))
@@ -205,7 +205,7 @@ func TestSessionPushReceiverReportsErrors(t *testing.T) {
 	message := db.Message{SessionID: session.ID, Role: "user", Content: "first"}
 	_, err := source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	original, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	original, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	receiver := testServer(t, 30*time.Second)
 	receiver.cfg.AcceptSessionPush, receiver.cfg.RequireAuth, receiver.cfg.AuthToken = true, true, "secret"
@@ -221,7 +221,7 @@ func TestSessionPushReceiverReportsErrors(t *testing.T) {
 	message.Content = "changed"
 	_, err = source.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{Session: session, Messages: []db.Message{message}, ReplaceMessages: true}})
 	require.NoError(t, err)
-	changed, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "")
+	changed, _, err := artifact.EncodeSessionPush(t.Context(), source, session.ID, "", true)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusConflict, send(changed).Code)
 

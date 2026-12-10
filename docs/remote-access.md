@@ -132,6 +132,13 @@ or oversized image assets stop the push. Raw files, checkpoints, archive-wide
 metadata, and embeddings aren't transferred. Receiver content and image policies
 still apply. Usage-only archives cannot send or receive transcript pushes.
 
+Secret-shaped text is masked before it leaves the archive, as in
+[session export](session-export.md): message, dialogue and thinking text, tool
+inputs and results, and the session's first message and name. Masking is
+best-effort pattern matching, not a guarantee. Pass `--reveal` to send stored
+text unchanged. A masked push and a revealed push of the same transcript
+differ, so the receiver treats them as different snapshots.
+
 The first accepted transcript is immutable in this version. Retrying it returns
 `"status":"unchanged"` without rewriting the receiver's session or curation,
 even if the sender's metadata, usage, or parent link changes. Retries don't

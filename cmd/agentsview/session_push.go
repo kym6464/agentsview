@@ -27,10 +27,12 @@ import (
 
 func newPushSessionCommand() *cobra.Command {
 	var target, agent, tokenEnv, tokenFile string
+	var reveal bool
 	cmd := &cobra.Command{
 		Use: "push <session-id>", Short: "Push exactly one archived session to an opted-in remote instance", GroupID: groupData,
 		Long: "Push one exact canonical archive ID, without syncing sources or following parent/child references.\n" +
 			"Codex IDs start with codex:, Pi IDs with pi:, and Claude IDs are unprefixed.\n" +
+			"Secret-shaped text is masked before sending, as in session exports; --reveal sends stored text unchanged.\n" +
 			"The first accepted transcript is immutable: matching retries succeed, changed transcripts conflict.\n" +
 			"The receiver needs writable SQLite, require_auth=true and accept_session_push=true.\n" +
 			"Literal token arguments are not accepted.\n" +
@@ -64,7 +66,7 @@ func newPushSessionCommand() *cobra.Command {
 			defer database.Close()
 			database.SetArchiveContent(cfg.ArchiveContent)
 			database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
-			payload, storedAgent, err := artifact.EncodeSessionPush(cmd.Context(), database, args[0], agent)
+			payload, storedAgent, err := artifact.EncodeSessionPush(cmd.Context(), database, args[0], agent, reveal)
 			if err != nil {
 				return fmt.Errorf("push: %w", err)
 			}
@@ -82,6 +84,7 @@ func newPushSessionCommand() *cobra.Command {
 	cmd.Flags().StringVar(&target, "to", "", "Receiver base URL (HTTPS except loopback)")
 	cmd.Flags().StringVar(&agent, "agent", "", "Require this exact stored agent; does not resolve IDs")
 	cmd.Flags().StringVar(&tokenEnv, "token-env", "AGENTSVIEW_PUSH_TOKEN", "Environment variable containing the receiver bearer token")
+	cmd.Flags().BoolVar(&reveal, "reveal", false, "Send full secret values (unredacted)")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "File containing the receiver bearer token")
 	registerFormatFlags(cmd.Flags())
 	cmd.MarkFlagsMutuallyExclusive("token-env", "token-file")
