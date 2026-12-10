@@ -89,7 +89,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 			}
 			created, err := receiver.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			return created
+			return created == db.SessionPushCreated
 		}
 		assert.True(t, push("parent"))
 		assert.True(t, push("other-parent"))
@@ -139,7 +139,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 		assert.Equal(t, new("parser-parent"), write.Session.ParentSessionID)
 		created, err := receiver.ApplySessionPush(t.Context(), receipt, write)
 		require.NoError(t, err)
-		assert.True(t, created)
+		assert.Equal(t, db.SessionPushCreated, created)
 		link, err = receiver.GetSessionExternalParent(t.Context(), "child")
 		require.NoError(t, err)
 		assert.Equal(t, "launcher-parent", link.ParentSessionID)
@@ -169,7 +169,7 @@ func TestSessionPushExactSelection(t *testing.T) {
 			}
 			created, err := receiver.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			return created
+			return created == db.SessionPushCreated
 		}
 		assert.True(t, push("child"))
 		require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "parent", Agent: "claude", Machine: "source"}))
@@ -732,13 +732,13 @@ func TestSessionPushKeepsRecordedSessionTotal(t *testing.T) {
 	receiver := testDB(t)
 	created, err := receiver.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
-	require.True(t, created)
+	require.Equal(t, db.SessionPushCreated, created)
 	got, err := receiver.GetSessionUsageTotal(t.Context(), session.ID)
 	require.NoError(t, err)
 	assert.Equal(t, total, got, "the receiver cannot recover costs the agent recorded outside transcript events")
 	created, err = receiver.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
-	assert.False(t, created, "a matching retry stays unchanged")
+	assert.Equal(t, db.SessionPushUnchanged, created, "a matching retry stays unchanged")
 }
 
 func TestSessionPushRichRoundTripProperty(t *testing.T) {
@@ -855,7 +855,7 @@ func TestSessionPushRetainedImages(t *testing.T) {
 			receiver.SetToolResultImages(policy)
 			created, err := receiver.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
-			require.True(t, created)
+			require.Equal(t, db.SessionPushCreated, created)
 			got, err := receiver.GetAllMessages(t.Context(), session.ID)
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -1048,8 +1048,10 @@ func TestSessionPushKeepsStoredToolCallIndexes(t *testing.T) {
 	shiftedReceipt, shiftedWrite, err := DecodeSessionPush(shiftedPacket)
 	require.NoError(t, err)
 	assert.NotEqual(t, receipt.PayloadHash, shiftedReceipt.PayloadHash)
-	_, err = receiver.ApplySessionPush(t.Context(), shiftedReceipt, shiftedWrite)
-	require.ErrorIs(t, err, db.ErrSessionPushConflict)
+	// The same sender archive replaces its snapshot when call indexes shift.
+	outcome, err := receiver.ApplySessionPush(t.Context(), shiftedReceipt, shiftedWrite)
+	require.NoError(t, err)
+	assert.Equal(t, db.SessionPushUpdated, outcome)
 }
 
 func TestValidateSegmentToolCallIndexes(t *testing.T) {

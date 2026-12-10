@@ -33,7 +33,7 @@ func newPushSessionCommand() *cobra.Command {
 		Long: "Push one exact canonical archive ID, without syncing sources or following parent/child references.\n" +
 			"Codex IDs start with codex:, Pi IDs with pi:, and Claude IDs are unprefixed.\n" +
 			"Secret-shaped text is masked before sending, as in session exports; --reveal sends stored text unchanged.\n" +
-			"The first accepted transcript is immutable: matching retries succeed, changed transcripts conflict.\n" +
+			"Pushing again from the same archive replaces the receiver's copy; other archives cannot replace it.\n" +
 			"The receiver needs writable SQLite, require_auth=true and accept_session_push=true.\n" +
 			"Literal token arguments are not accepted.\n" +
 			"Use AGENTSVIEW_DATA_DIR to select the local archive.",
@@ -179,7 +179,7 @@ func sendSessionPush(ctx context.Context, u *url.URL, token string, payload []by
 		case http.StatusForbidden, http.StatusNotFound:
 			reason = "receiver is unavailable or does not accept session pushes"
 		case http.StatusConflict:
-			reason = "session may be in Trash or conflict with an accepted snapshot or existing session; receiver cannot replace it"
+			reason = "session is in Trash on the receiver, or another archive pushed or owns this ID"
 		case http.StatusRequestEntityTooLarge:
 			reason = "session exceeds receiver size limit"
 		case http.StatusUnsupportedMediaType:
@@ -198,7 +198,7 @@ func sendSessionPush(ctx context.Context, u *url.URL, token string, payload []by
 	if err != nil || len(data) > 4096 {
 		return result, errors.New("push: invalid receiver confirmation")
 	}
-	if err := json.Unmarshal(data, &result); err != nil || result.SessionID != id || result.Agent != agent || (result.Status != "created" && result.Status != "unchanged") {
+	if err := json.Unmarshal(data, &result); err != nil || result.SessionID != id || result.Agent != agent || (result.Status != "created" && result.Status != "updated" && result.Status != "unchanged") {
 		return apiclient.SessionPushResponse{}, errors.New("push: invalid receiver confirmation")
 	}
 	return result, nil

@@ -139,26 +139,27 @@ best-effort pattern matching, not a guarantee. Pass `--reveal` to send stored
 text unchanged. A masked push and a revealed push of the same transcript
 differ, so the receiver treats them as different snapshots.
 
-The first accepted transcript is immutable in this version. Retrying it returns
-`"status":"unchanged"` without rewriting the receiver's session or curation,
-even if the sender's metadata, usage, or parent link changes. Retries don't
-update the receiver's parent link.
-A sender archive with a new identity cannot retry a previously accepted ID;
-the receiver reports a conflict even when the transcript is unchanged.
-A changed transcript or an existing session with the same ID returns a conflict;
-there is no force replacement. Finish recording a session before pushing it.
-A retry while the session is in Trash returns a conflict; restore it before retrying.
-Permanently deleting a pushed session keeps its receipt, so that ID cannot be
-accepted again, even if the transcript is unchanged.
-There is no command or API to release that receipt.
+The receiver records which sender archive pushed each session ID. Pushing the
+same session again from that archive replaces the receiver's transcript, as a
+local sync would, and returns `"status":"updated"`. The receiver keeps its own
+curation, such as names, stars and pins. Retrying an unchanged transcript
+returns `"status":"unchanged"` without rewriting anything. A push whose session
+ended earlier than the stored copy is ignored and also returns `unchanged`, so a
+delayed retry cannot roll the session back.
+Another sender archive, including the same machine after its archive identity
+changed, cannot replace the session; the receiver reports a conflict. An
+existing session with the same ID that was not pushed also returns a conflict.
+A push while the session is in Trash returns a conflict; restore it first.
+After a permanent delete, such as a prune, the original sender can push the
+session again and the receiver creates it anew; other senders still conflict.
 Ordinary source ingestion cannot replace a pushed snapshot. Rebuilds reserve
 its ID before parsing and preserve the archived transcript with its receipt.
 Received pushes are not published by the receiver's artifact exchange.
 References in a pushed transcript do not grant writes to other sessions.
 They also never mark the sessions they name as launched by the pushed
 transcript, on the receiver or on its PostgreSQL replicas.
-Successful JSON output contains `session_id`, `agent`, and `status` (`created`
-or `unchanged`). Failures return nonzero and leave stdout empty.
+Successful JSON output contains `session_id`, `agent`, and `status` (`created`,
+`updated`, or `unchanged`). Failures return nonzero and leave stdout empty.
 
 A push to an archive awaiting a required rebuild returns 503 until the rebuild
 finishes.
